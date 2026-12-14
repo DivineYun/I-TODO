@@ -1,0 +1,83 @@
+name: Publish I-TODO v1.0.0
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-v1.0.0.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: publish-itodo-v1.0.0
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERIFIED_SHA: 206f23bd98f9c5383696b0eb9dcd94bdcd1c79ae
+      VERIFIED_RUN: '49283253424'
+      RELEASE_TAG: v1.0.0
+    steps:
+      - name: Check out release source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify approved source and build
+        shell: bash
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$VERIFIED_SHA" "$GITHUB_SHA"
+          git diff --name-only "$VERIFIED_SHA" "$GITHUB_SHA" | while IFS= read -r f; do
+            case "$f" in README.md|docs/releases/v1.0.0.md|.github/workflows/publish-v1.0.0.yml) ;; *) echo "Unexpected difference: $f"; exit 1;; esac
+          done
+          gh run view "$VERIFIED_RUN" --repo "$GITHUB_REPOSITORY" --json headSha,status,conclusion | python -c 'import json,os,sys; x=json.load(sys.stdin); assert x["headSha"]==os.environ["VERIFIED_SHA"] and x["status"]=="completed" and x["conclusion"]=="success", x'
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "Release already exists; refusing overwrite"; exit 1; fi
+      - name: Retrieve approved candidate
+        run: gh run download "$VERIFIED_RUN" --repo "$GITHUB_REPOSITORY" --name I-TODO-windows-x64-candidate --dir candidate
+      - name: Verify and package exact approved executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, os, pathlib, re, zipfile
+          candidate=pathlib.Path("candidate/I-TODO-windows-x64.zip")
+          out=pathlib.Path("release"); out.mkdir()
+          with zipfile.ZipFile(candidate) as z:
+              def read_file(name):
+                  matches=[n for n in z.namelist() if not n.endswith("/") and pathlib.PurePosixPath(n.replace(chr(92),"/")).name==name]
+                  assert len(matches)==1, (name,matches)
+                  return z.read(matches[0])
+              exe=read_file("I-TODO.exe")
+              assert exe[:2]==b"MZ"
+              expected=re.search(r"Hash\s*:\s*([0-9a-fA-F]{64})", read_file("SHA256.txt").decode("utf-8-sig"))
+              digest=hashlib.sha256(exe).hexdigest()
+              assert expected and digest==expected.group(1).lower(), "Executable hash mismatch"
+              assert os.environ["VERIFIED_SHA"] in read_file("SOURCE.txt").decode("utf-8-sig")
+              assert read_file("LICENSE")==pathlib.Path("LICENSE").read_bytes()
+          target=out/"I-TODO-v1.0.0-windows-x64.zip"
+          source=(f"Release source: https://github.com/{os.environ['GITHUB_REPOSITORY']}/tree/{os.environ['GITHUB_SHA']}\n"
+                  f"Verified executable source: {os.environ['VERIFIED_SHA']}\n"
+                  f"Verified CI run: {os.environ['VERIFIED_RUN']}\n")
+          with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED) as z:
+              z.writestr("I-TODO/I-TODO.exe",exe)
+              z.write("LICENSE","I-TODO/LICENSE")
+              z.write("docs/releases/v1.0.0.md","I-TODO/README.md")
+              z.writestr("I-TODO/SOURCE.txt",source)
+              z.writestr("I-TODO/SHA256.txt",f"{digest}  I-TODO.exe\n")
+          with zipfile.ZipFile(target) as z:
+              assert hashlib.sha256(z.read("I-TODO/I-TODO.exe")).hexdigest()==digest
+          archive_digest=hashlib.sha256(target.read_bytes()).hexdigest()
+          (out/"SHA256SUMS.txt").write_text(f"{archive_digest}  {target.name}\n{digest}  I-TODO.exe\n",encoding="utf-8")
+          print("Approved executable SHA256:",digest)
+          print("Release ZIP SHA256:",archive_digest)
+          PY
+      - name: Publish GitHub Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" release/I-TODO-v1.0.0-windows-x64.zip release/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "I-TODO v1.0.0" --notes-file docs/releases/v1.0.0.md --latest
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json url,tagName,isDraft,isPrerelease,assets

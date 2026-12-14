@@ -1,8 +1,25 @@
-# I-TODO — WinKit 派生版（开发中）
+# I-TODO
 
-基于 [WinKit 3.2.0](https://github.com/li5bo5/WinKit) 的定制版，保留上游作者署名与 AGPL-3.0 许可证。修改内容：独立待办字体与 12–48 DIP 字号，实时预览、保存与取消回滚；菜单和其他工具保留原有全局字号。Windows 已安装且 RichEdit 可表示的字体可在偏好设置 → 常规与外观中选择。默认跟随原全局字号，兼容旧配置。未完成 Windows 真机验收，不作为正式发布。
+I-TODO 是基于 [WinKit 3.2.0](https://github.com/li5bo5/WinKit) 的 Windows 桌面效率工具定制版，采用 AGPL-3.0 开源许可证，保留上游作者署名。
 
-上游基线：232b496cd9eac27f2af58348c1c1c38f4e3530b3。
+## 下载与使用
+
+- [I-TODO 正式版下载（GitHub Releases）](https://github.com/DivineYun/I-TODO/releases)
+- Windows 11 x64 便携版：解压 ZIP 至有写入权限的独立文件夹，双击 I-TODO.exe。
+- 升级前退出旧程序并备份 Data 文件夹；替换 EXE，保留 Data。不要覆盖原版 WinKit 的安装目录。两个程序的全局热键和剪贴板钩子可能冲突。
+- 偏好设置 → 常规与外观：选择待办正文字体及 12–48 DIP 独立字号；支持实时预览、保存与取消回滚。
+- 中文名称及支持中文字形的字体优先显示；字体列表支持滚轮、点击轨道、拖动滚动条。
+- 普通与置顶模式下，可拖动左右下角调整待办窗口大小，自动保存尺寸。鼠标穿透模式下禁用缩放。
+
+## V1.0.0
+
+2026-12-14：首个 I-TODO 正式发行版。Windows x64 自动化测试 65/65 通过，用户真机验收通过。正式包复用已验收的原始 EXE；EXE 内部版本信息仍为 WinKit 基线 3.2.0，发行版本为 I-TODO v1.0.0。程序未做代码签名；如系统提示，请先核对发布页 SHA256 及源码，不要盲目关闭系统保护。
+
+源码基线：上游 WinKit commit `232b496cd9eac27f2af58348c1c1c38f4e3530b3`；已验收的 I-TODO 实现 commit `206f23bd98f9c5383696b0eb9dcd94bdcd1c79ae`。
+
+下方保留 WinKit 上游说明供参考；其中原版下载地址、性能声明、版本与校验值仅适用于上游 WinKit，不适用于 I-TODO 发行包。
+
+---
 
 # WinKit
 
