@@ -57,7 +57,7 @@ jobs:
               digest=hashlib.sha256(exe).hexdigest()
               assert expected and digest==expected.group(1).lower(), "Executable hash mismatch"
               assert os.environ["VERIFIED_SHA"] in read_file("SOURCE.txt").decode("utf-8-sig")
-              assert read_file("LICENSE")==pathlib.Path("LICENSE").read_bytes()
+              assert read_file("LICENSE").replace(b"\r\n",b"\n")==pathlib.Path("LICENSE").read_bytes().replace(b"\r\n",b"\n"), "License text mismatch after newline normalization"
           target=out/"I-TODO-v1.0.0-windows-x64.zip"
           source=(f"Release source: https://github.com/{os.environ['GITHUB_REPOSITORY']}/tree/{os.environ['GITHUB_SHA']}\n"
                   f"Verified executable source: {os.environ['VERIFIED_SHA']}\n"
