@@ -12,7 +12,7 @@ use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetCursorPos, GetWindowRect, IDC_ARROW, IDC_SIZENWSE,
+    CreateWindowExW, DefWindowProcW, GetCursorPos, GetWindowRect, IDC_ARROW, IDC_SIZENWSE, IDC_SIZENESW,
     KillTimer, LoadCursorW, MA_NOACTIVATE, PostMessageW, RegisterWindowMessageW, SC_MINIMIZE,
     SIZE_MINIMIZED, SW_HIDE, SW_RESTORE, SW_SHOW, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOZORDER, SetCursor, SetTimer, SetWindowPos, ShowWindow, WINDOWPOS, WM_APP,
@@ -49,7 +49,7 @@ use crate::ui::tokens::{
     draw_icon_pin, draw_icon_plus,
 };
 use crate::ui::widgets::{
-    RectF, draw_empty_state, draw_hairline_separator, draw_icon_btn_bg, draw_resize_grip,
+    RectF, draw_empty_state, draw_hairline_separator, draw_icon_btn_bg, draw_resize_grip, draw_left_resize_grip,
     draw_row_highlight, draw_row_highlight_state, draw_text, draw_thin_scrollbar,
     draw_todo_check_circle, draw_window_shell,
 };
@@ -1109,9 +1109,10 @@ fn render_todo() {
                 p,
             );
 
-            // 置顶态隐藏且禁用右下角缩放手柄
-            if !st.layer.is_pinned() {
+            // Both bottom corners resize; only true mouse passthrough disables them.
+            if !st.layer.is_pass_through() {
                 draw_resize_grip(ctx, gpu, w, h, p);
+                draw_left_resize_grip(ctx, gpu, h, p);
             }
         });
     });
@@ -1623,8 +1624,9 @@ unsafe extern "system" fn todo_wnd_proc(
             }
             track_mouse_leave(hwnd);
 
-            let mut resize_plan: Option<(i32, i32)> = None;
+            let mut resize_plan: Option<(i32, i32, Option<(i32, i32)>)> = None;
             let mut cursor_resize = false;
+            let mut cursor_left = false;
             let mut need_draw = false;
             let mut start_drag_timer = false;
             let mut start_anim_timer = false;
@@ -1638,8 +1640,15 @@ unsafe extern "system" fn todo_wnd_proc(
                 };
                 let scale = st.dpi as f32 / 96.0;
 
-                if let Some((nw, nh, pw, ph)) = st.resize.compute_clamped(hwnd, st.dpi, MIN_W, MIN_H)
-                {
+                let from_left = st.resize.from_left();
+                let resize = if from_left {
+                    st.resize.compute_left_clamped(hwnd, st.dpi, MIN_W, MIN_H)
+                        .map(|(nw, nh, pw, ph, x, y)| (nw, nh, pw, ph, Some((x, y))))
+                } else {
+                    st.resize.compute_clamped(hwnd, st.dpi, MIN_W, MIN_H)
+                        .map(|(nw, nh, pw, ph)| (nw, nh, pw, ph, None))
+                };
+                if let Some((nw, nh, pw, ph, origin)) = resize {
                     if (nw - st.last_measured_width_dip).abs() >= 2.0 {
                         st.row_heights_dirty = true;
                     }
@@ -1649,8 +1658,9 @@ unsafe extern "system" fn todo_wnd_proc(
                     if let Some(surf) = st.surface.as_mut() {
                         let _ = surf.ensure_sized(&st.gpu, pw as u32, ph as u32, st.dpi, RADIUS_WINDOW);
                     }
-                    resize_plan = Some((pw, ph));
+                    resize_plan = Some((pw, ph, origin));
                     cursor_resize = true;
+                    cursor_left = from_left;
                     need_draw = true;
                     return;
                 }
@@ -1674,8 +1684,10 @@ unsafe extern "system" fn todo_wnd_proc(
                     return;
                 }
 
-                let grip = RectF::new(st.width_dip - 14.0, st.height_dip - 14.0, 14.0, 14.0);
-                cursor_resize = st.pressed.is_none() && !st.layer.is_pinned() && grip.contains(mx, my);
+                let right_grip = RectF::new(st.width_dip - 14.0, st.height_dip - 14.0, 14.0, 14.0);
+                let left_grip = RectF::new(0.0, st.height_dip - 14.0, 14.0, 14.0);
+                cursor_left = left_grip.contains(mx, my);
+                cursor_resize = st.pressed.is_none() && !st.layer.is_pass_through() && (cursor_left || right_grip.contains(mx, my));
 
                 let title_h = st.gpu.content_metrics().title_bar_h;
                 let new_titlebar =
@@ -1742,21 +1754,15 @@ unsafe extern "system" fn todo_wnd_proc(
                     let _ = SetTimer(Some(hwnd), TIMER_DRAG_SCROLL, 20, None);
                 }
             }
-            if let Some((pw, ph)) = resize_plan {
+            if let Some((pw, ph, origin)) = resize_plan {
+                let (x, y) = origin.unwrap_or((0, 0));
+                let flags = SWP_NOZORDER | SWP_NOACTIVATE | if origin.is_none() { SWP_NOMOVE } else { Default::default() };
                 unsafe {
-                    let _ = SetWindowPos(
-                        hwnd,
-                        None,
-                        0,
-                        0,
-                        pw,
-                        ph,
-                        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-                    );
+                    let _ = SetWindowPos(hwnd, None, x, y, pw, ph, flags);
                 }
             }
             unsafe {
-                let cur = LoadCursorW(None, if cursor_resize { IDC_SIZENWSE } else { IDC_ARROW })
+                let cur = LoadCursorW(None, if cursor_resize { if cursor_left { IDC_SIZENESW } else { IDC_SIZENWSE } } else { IDC_ARROW })
                     .unwrap_or_default();
                 SetCursor(Some(cur));
             }
@@ -1809,10 +1815,16 @@ unsafe extern "system" fn todo_wnd_proc(
                     DiscretePressHit::Miss => {}
                 }
 
-                let grip = RectF::new(st.width_dip - 14.0, st.height_dip - 14.0, 14.0, 14.0);
-                if !st.layer.is_pinned() && grip.contains(mx, my) {
-                    st.resize.begin(st.width_dip, st.height_dip);
-                    return DownAction::StartResize;
+                let right_grip = RectF::new(st.width_dip - 14.0, st.height_dip - 14.0, 14.0, 14.0);
+                let left_grip = RectF::new(0.0, st.height_dip - 14.0, 14.0, 14.0);
+                if !st.layer.is_pass_through() {
+                    if left_grip.contains(mx, my) && st.resize.begin_from_left(hwnd, st.width_dip, st.height_dip) {
+                        return DownAction::StartResize;
+                    }
+                    if right_grip.contains(mx, my) {
+                        st.resize.begin(st.width_dip, st.height_dip);
+                        return DownAction::StartResize;
+                    }
                 }
 
                 let (hit_row, _, _) = hit_test_todo_row(st, mx, my);
@@ -2075,12 +2087,12 @@ unsafe extern "system" fn todo_wnd_proc(
             LRESULT(0)
         }
         WM_CAPTURECHANGED => {
-            let need_redraw = TODO_STATE.with(|cell| {
+            let (need_redraw, was_resizing) = TODO_STATE.with(|cell| {
                 let Ok(mut guard) = cell.try_borrow_mut() else {
-                    return false;
+                    return (false, false);
                 };
                 let Some(st) = guard.as_mut() else {
-                    return false;
+                    return (false, false);
                 };
                 let was_r = st.resize.finish();
                 if was_r {
@@ -2088,8 +2100,9 @@ unsafe extern "system" fn todo_wnd_proc(
                 }
                 let was_d = st.drag.take().is_some_and(|d| d.drag_active);
                 let was_p = st.pressed.take().is_some();
-                was_r || was_d || was_p
+                (was_r || was_d || was_p, was_r)
             });
+            if was_resizing { persist_layer_and_bounds_silent(); }
             unsafe {
                 let _ = KillTimer(Some(hwnd), TIMER_DRAG_SCROLL);
             }

@@ -1070,6 +1070,20 @@ pub fn draw_resize_grip(
     }
 }
 
+/// Bottom-left resize grip for right-aligned desktop widgets.
+pub fn draw_left_resize_grip(ctx: &ID2D1DeviceContext, gpu: &SharedGpu, height_dip: f32, palette: &ThemePalette) {
+    let mut col = palette.text_tertiary;
+    col.a *= 0.65;
+    unsafe {
+        let Ok(brush) = ctx.CreateSolidColorBrush(&col, None) else { return; };
+        let x = 4.0;
+        let y = height_dip - 4.0;
+        for delta in [7.5, 3.8] {
+            ctx.DrawLine(Vector2 { X: x + delta, Y: y }, Vector2 { X: x, Y: y - delta }, &brush, 1.2, &gpu.round_stroke);
+        }
+    }
+}
+
 /// 绘制 7px 细滚动条（滑块实宽 5px，圆角 2.5px）。
 pub fn draw_thin_scrollbar(
     ctx: &ID2D1DeviceContext,

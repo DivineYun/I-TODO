@@ -11,3 +11,8 @@ Manual checks on Windows 11:
 - Verify previous configuration and task data using a COPY of a Data folder only.
 - Clipboard and quick phrases remain on global font sizes. Test basic functions without modifying existing data.
 - No release before Windows CI success and real desktop validation. 
+
+## Follow-up user acceptance fixes
+- In General & Appearance below global font size, open Todo font family and size. Drag the thumb to both ends and click the track; no font should change until a row is explicitly clicked. Wheel scrolling remains supported. Test mouse release outside, Escape and capture loss.
+- Chinese-named and Chinese-capable font families precede Latin-only fonts, including English-named CJK fonts. Actual installed fonts determine the list.
+- Drag either bottom corner in normal and pinned modes. Left grip keeps right edge fixed so a widget near the right screen edge can widen left. Verify geometry survives restart and passthrough still disables resizing.

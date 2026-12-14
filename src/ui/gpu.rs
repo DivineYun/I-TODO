@@ -312,6 +312,11 @@ pub fn todo_typography_for(base: ContentTypography, custom: i32, custom_family: 
     m
 }
 
+fn font_order_key(name: &str, supports_chinese: bool) -> (u8, String) {
+    let han_name = name.chars().any(|ch| matches!(ch, '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}'));
+    (if han_name { 0 } else if supports_chinese { 1 } else { 2 }, name.to_lowercase())
+}
+
 fn system_font_names(dwrite: &IDWriteFactory) -> Vec<String> {
     let mut out = Vec::new();
     unsafe {
@@ -325,24 +330,33 @@ fn system_font_names(dwrite: &IDWriteFactory) -> Vec<String> {
                 if names.GetCount() == 0 { continue; }
                 let mut idx = 0;
                 let mut exists = windows::core::BOOL(0);
-                let _ = names.FindLocaleName(w!("zh-CN"), &mut idx, &mut exists);
-                if !exists.as_bool() {
-                    let _ = names.FindLocaleName(w!("en-us"), &mut idx, &mut exists);
-                    if !exists.as_bool() { idx = 0; }
+                for locale in [w!("zh-CN"), w!("zh-TW"), w!("zh-HK"), w!("zh-Hans"), w!("zh-Hant"), w!("en-us")] {
+                    exists = windows::core::BOOL(0);
+                    if names.FindLocaleName(locale, &mut idx, &mut exists).is_ok() && exists.as_bool() { break; }
                 }
+                if !exists.as_bool() { idx = 0; }
                 let Ok(len) = names.GetStringLength(idx) else { continue };
                 if len == 0 || len > 31 { continue; }
                 let mut buf = vec![0u16; len as usize + 1];
                 if names.GetString(idx, &mut buf).is_ok() {
                     let name = normalize_todo_font_family(&String::from_utf16_lossy(&buf[..len as usize]));
-                    if !name.is_empty() { out.push(name); }
+                    if !name.is_empty() {
+                        // Query the actual font face, not Windows fallback. This also identifies
+                        // Chinese-capable families whose family names are written in English.
+                        let supports_chinese = family.GetFirstMatchingFont(
+                            DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL
+                        ).is_ok_and(|font| "中文简体繁體测试測試".chars().filter(|ch|
+                            font.HasCharacter(*ch as u32).is_ok_and(|v| v.as_bool())
+                        ).count() >= 6);
+                        out.push((name, supports_chinese));
+                    }
                 }
             }
         }
     }
-    out.sort_by_key(|name| name.to_lowercase());
-    out.dedup_by(|a,b| a.eq_ignore_ascii_case(b));
-    out
+    out.sort_by_key(|(name, supports)| font_order_key(name, *supports));
+    let mut seen = std::collections::HashSet::new();
+    out.into_iter().filter_map(|(name, _)| seen.insert(name.to_lowercase()).then_some(name)).collect()
 }
 
 unsafe fn build_typography_pool(dwrite: &IDWriteFactory, size: i32, todo_size: i32, todo_family: &str) -> Result<TypographyPool> {
@@ -928,6 +942,16 @@ mod tests {
         FONT_SIZE_EXTRA_LARGE, FONT_SIZE_LARGE, FONT_SIZE_SMALL, FONT_SIZE_STANDARD,
     };
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+
+    #[test]
+    fn chinese_font_names_and_chinese_capable_fonts_precede_latin_fonts() {
+        let mut names = [("Arial", false), ("Noto Sans CJK SC", true), ("微软雅黑", true), ("宋体", true), ("Calibri", false)];
+        names.sort_by_key(|(name, supports)| super::font_order_key(name, *supports));
+        assert!(names[..2].iter().all(|(_, supports)| *supports));
+        assert_eq!(names[2].0, "Noto Sans CJK SC");
+        assert_eq!(names[3].0, "Arial");
+        assert_eq!(names[4].0, "Calibri");
+    }
 
     #[test]
     fn independent_todo_metrics_do_not_scale_settings() {

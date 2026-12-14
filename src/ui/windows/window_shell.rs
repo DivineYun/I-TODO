@@ -191,6 +191,7 @@ pub struct ResizeSession {
     active: bool,
     start_pt: POINT,
     start_size_dip: (f32, f32),
+    start_right_px: Option<i32>,
 }
 
 impl ResizeSession {
@@ -199,6 +200,7 @@ impl ResizeSession {
             active: false,
             start_pt: POINT { x: 0, y: 0 },
             start_size_dip: (0.0, 0.0),
+            start_right_px: None,
         }
     }
 
@@ -211,6 +213,40 @@ impl ResizeSession {
         self.active = true;
         self.start_pt = pt;
         self.start_size_dip = (width_dip, height_dip);
+        self.start_right_px = None;
+    }
+
+    /// Left-bottom resize keeps the right edge fixed so a right-aligned desktop widget can grow left.
+    pub fn begin_from_left(&mut self, hwnd: HWND, width_dip: f32, height_dip: f32) -> bool {
+        let mut rect = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut rect).is_err() } { return false; }
+        self.begin(width_dip, height_dip);
+        self.start_right_px = Some(rect.right);
+        true
+    }
+
+    pub fn from_left(&self) -> bool {
+        self.active && self.start_right_px.is_some()
+    }
+
+    pub fn compute_left_clamped(&self, hwnd: HWND, dpi: u32, min_w: f32, min_h: f32)
+        -> Option<(f32, f32, i32, i32, i32, i32)> {
+        if !self.active { return None; }
+        let right = self.start_right_px?;
+        let mut cur = POINT::default();
+        let mut wr = RECT::default();
+        unsafe {
+            if GetCursorPos(&mut cur).is_err() || GetWindowRect(hwnd, &mut wr).is_err() { return None; }
+        }
+        let scale = dpi.max(96) as f32 / 96.0;
+        let (area, _) = monitor_work_area_for_hwnd_px(hwnd);
+        let max_w = ((right - area.left) as f32 / scale).max(min_w);
+        let max_h = ((area.bottom - wr.top) as f32 / scale).max(min_h);
+        let nw = (self.start_size_dip.0 - (cur.x - self.start_pt.x) as f32 / scale).clamp(min_w, max_w);
+        let nh = (self.start_size_dip.1 + (cur.y - self.start_pt.y) as f32 / scale).clamp(min_h, max_h);
+        let pw = (nw * scale).round().max(1.0) as i32;
+        let ph = (nh * scale).round().max(1.0) as i32;
+        Some((nw, nh, pw, ph, right - pw, wr.top))
     }
 
     /// 根据当前鼠标物理位置与所在屏工作区边界计算钳制后的目标 `(new_w_dip, new_h_dip, phys_w, phys_h)`。
@@ -248,6 +284,7 @@ impl ResizeSession {
     pub fn finish(&mut self) -> bool {
         let was = self.active;
         self.active = false;
+        self.start_right_px = None;
         was
     }
 }

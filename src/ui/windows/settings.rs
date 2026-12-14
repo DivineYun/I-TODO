@@ -225,6 +225,7 @@ struct SettingsState {
     capturing: Option<HotkeyField>,
     open_dropdown: Option<(DropdownKind, RectF)>,
     dropdown_scroll: f32,
+    dropdown_drag_offset: Option<f32>,
     hovered_dropdown_opt: Option<usize>,
     hovered_control: Option<ControlId>,
     hovered_close: bool,
@@ -358,6 +359,7 @@ pub fn show_settings_window(
         capturing: None,
         open_dropdown: None,
         dropdown_scroll: 0.0,
+        dropdown_drag_offset: None,
         hovered_dropdown_opt: None,
         hovered_control: None,
         hovered_close: false,
@@ -462,7 +464,7 @@ pub fn update_settings_theme(palette: ThemePalette) {
             st.hovered_close = false;
             st.hovered_reset_def = false;
             st.hovered_save = false;
-            release_cap = st.pressed.take().is_some();
+            release_cap = st.pressed.take().is_some() | st.dropdown_drag_offset.take().is_some();
             let scale = st.dpi as f32 / 96.0;
             let pw = (new_w * scale).round().max(1.0) as i32;
             let ph = (new_h * scale).round().max(1.0) as i32;
@@ -678,6 +680,27 @@ fn dropdown_popup_rect(
     RectF::new(anchor.right() - width, top, width, total_h)
 }
 
+// Drawing and pointer handling share this geometry. Reserve a wider hit lane
+// than the painted thumb so the scrollbar is easy to grab without selecting a font.
+fn dropdown_scroll_track(pop: RectF, count: usize, item_h: f32) -> Option<RectF> {
+    let h = pop.h - 2.0 * DROPDOWN_PAD_Y;
+    (count as f32 * item_h > h + 1.0 && h > 10.0)
+        .then(|| RectF::new(pop.right() - 16.0, pop.y + DROPDOWN_PAD_Y, 16.0, h))
+}
+
+fn dropdown_thumb(track: RectF, content_h: f32, scroll: f32) -> RectF {
+    let h = (track.h * (track.h / content_h).clamp(0.08, 1.0)).max(24.0).min(track.h);
+    let max_scroll = (content_h - track.h).max(1.0);
+    RectF::new(track.x, track.y + (track.h - h) * (scroll / max_scroll).clamp(0.0, 1.0), track.w, h)
+}
+
+fn dropdown_scroll_for_pointer(track: RectF, content_h: f32, pointer_y: f32, offset: f32) -> f32 {
+    let thumb = dropdown_thumb(track, content_h, 0.0);
+    let travel = track.h - thumb.h;
+    if travel <= 0.0 { return 0.0; }
+    ((pointer_y - track.y - offset) / travel).clamp(0.0, 1.0) * (content_h - track.h).max(0.0)
+}
+
 fn dropdown_hit_option(
     pop: RectF,
     count: usize,
@@ -686,7 +709,7 @@ fn dropdown_hit_option(
     mx: f32,
     my: f32,
 ) -> Option<usize> {
-    if !pop.contains(mx, my) {
+    if !pop.contains(mx, my) || dropdown_scroll_track(pop, count, item_h).is_some_and(|track| mx >= track.x) {
         return None;
     }
     let inner_top = pop.y + DROPDOWN_PAD_Y;
@@ -792,7 +815,7 @@ fn render_settings() {
             // ── 分组 1：待办清单 ──
             draw_text(ctx, "待办清单", &fmt_bold, RectF::new(card_x + 2.0, y, card_w, grp_label_h), p.text_secondary);
             y += grp_step;
-            let card1_h = 8.0 * row_h + CARD_PAD_Y * 2.0;
+            let card1_h = 6.0 * row_h + CARD_PAD_Y * 2.0;
             draw_card(ctx, RectF::new(card_x, y, card_w, card1_h), p);
             let mut ry = y + CARD_PAD_Y;
 
@@ -879,28 +902,6 @@ fn render_settings() {
                 p,
             );
             hits.push(HitItem { id: ControlId::BtnResetBounds, rect: rb_rc });
-            ry += row_h;
-            draw_card_divider(ctx, ry, div_l, div_r, p);
-            let family_label = if st.draft.todo_font_family.is_empty() { "默认字体" } else { &st.draft.todo_font_family };
-            let family_rc = draw_dropdown_row(
-                ctx, gpu, p, &m, card_x, card_w, ctrl_w, ry,
-                "待办正文字体", family_label,
-                st.open_dropdown.is_some_and(|(k, _)| k == DropdownKind::TodoFontFamily),
-                st.hovered_control == Some(ControlId::CmbTodoFontFamily),
-                is_ctrl_pressed(ControlId::CmbTodoFontFamily),
-            );
-            hits.push(HitItem { id: ControlId::CmbTodoFontFamily, rect: family_rc });
-            ry += row_h;
-            draw_card_divider(ctx, ry, div_l, div_r, p);
-            let size_label = if st.draft.todo_font_size == 0 { "跟随全局".to_owned() } else { format!("{} DIP", normalize_todo_font_size(st.draft.todo_font_size)) };
-            let size_rc = draw_dropdown_row(
-                ctx, gpu, p, &m, card_x, card_w, ctrl_w, ry,
-                "待办正文字号", &size_label,
-                st.open_dropdown.is_some_and(|(k, _)| k == DropdownKind::TodoFontSize),
-                st.hovered_control == Some(ControlId::CmbTodoFontSize),
-                is_ctrl_pressed(ControlId::CmbTodoFontSize),
-            );
-            hits.push(HitItem { id: ControlId::CmbTodoFontSize, rect: size_rc });
             y += card1_h + CARD_GAP_Y;
 
             // ── 分组 2：常用短语 ──
@@ -1090,7 +1091,7 @@ fn render_settings() {
             // ── 分组 4：常规与外观 ──
             draw_text(ctx, "常规与外观", &fmt_bold, RectF::new(card_x + 2.0, y, card_w, grp_label_h), p.text_secondary);
             y += grp_step;
-            let card4_h = 4.0 * row_h + CARD_PAD_Y * 2.0;
+            let card4_h = 6.0 * row_h + CARD_PAD_Y * 2.0;
             draw_card(ctx, RectF::new(card_x, y, card_w, card4_h), p);
             ry = y + CARD_PAD_Y;
             let d5 = draw_dropdown_row(
@@ -1117,13 +1118,35 @@ fn render_settings() {
             draw_card_divider(ctx, ry, div_l, div_r, p);
             let d7 = draw_dropdown_row(
                 ctx, gpu, p, &m, card_x, card_w, ctrl_w, ry,
-                "字体大小",
+                "全局字体大小",
                 label_for_i32(FONT_SIZE_OPTS, normalize_content_font_size(st.draft.content_font_size)),
                 st.open_dropdown.is_some_and(|(k, _)| k == DropdownKind::ContentFontSize),
                 st.hovered_control == Some(ControlId::CmbFontSize),
                 is_ctrl_pressed(ControlId::CmbFontSize),
             );
             hits.push(HitItem { id: ControlId::CmbFontSize, rect: d7 });
+            ry += row_h;
+            draw_card_divider(ctx, ry, div_l, div_r, p);
+            let family_label = if st.draft.todo_font_family.is_empty() { "默认字体" } else { &st.draft.todo_font_family };
+            let family_rc = draw_dropdown_row(
+                ctx, gpu, p, &m, card_x, card_w, ctrl_w, ry,
+                "待办正文字体", family_label,
+                st.open_dropdown.is_some_and(|(k, _)| k == DropdownKind::TodoFontFamily),
+                st.hovered_control == Some(ControlId::CmbTodoFontFamily),
+                is_ctrl_pressed(ControlId::CmbTodoFontFamily),
+            );
+            hits.push(HitItem { id: ControlId::CmbTodoFontFamily, rect: family_rc });
+            ry += row_h;
+            draw_card_divider(ctx, ry, div_l, div_r, p);
+            let size_label = if st.draft.todo_font_size == 0 { "跟随全局".to_owned() } else { format!("{} DIP", normalize_todo_font_size(st.draft.todo_font_size)) };
+            let size_rc = draw_dropdown_row(
+                ctx, gpu, p, &m, card_x, card_w, ctrl_w, ry,
+                "待办正文字号", &size_label,
+                st.open_dropdown.is_some_and(|(k, _)| k == DropdownKind::TodoFontSize),
+                st.hovered_control == Some(ControlId::CmbTodoFontSize),
+                is_ctrl_pressed(ControlId::CmbTodoFontSize),
+            );
+            hits.push(HitItem { id: ControlId::CmbTodoFontSize, rect: size_rc });
             ry += row_h;
             draw_card_divider(ctx, ry, div_l, div_r, p);
             let c8 = draw_check_row(
@@ -1213,7 +1236,7 @@ fn render_settings() {
                 unsafe {
                     ctx.PushAxisAlignedClip(&inner_clip.to_d2d(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
                 }
-                let right_pad = if scrollable { 11.0 } else { 4.0 };
+                let right_pad = if scrollable { 16.0 } else { 4.0 };
                 for (idx, lbl) in labels.iter().enumerate() {
                     let opt_y = pop_rc.y + DROPDOWN_PAD_Y + idx as f32 * dd_item_h - dd_scroll;
                     if opt_y + dd_item_h < inner_clip.y || opt_y > inner_clip.bottom() {
@@ -1255,7 +1278,7 @@ fn render_settings() {
                         ctx,
                         lbl,
                         &fmt_dd_center,
-                        RectF::new(pop_rc.x + 11.0, opt_rc.y, (pop_rc.w - 22.0).max(10.0), opt_rc.h),
+                        RectF::new(pop_rc.x + 11.0, opt_rc.y, (pop_rc.w - 22.0 - if scrollable { 8.0 } else { 0.0 }).max(10.0), opt_rc.h),
                         txt_col,
                     );
                 }
@@ -1445,6 +1468,16 @@ fn ensure_class_registered() {
 }
 
 /// 窗口失焦或非激活时立即释放全局热键捕获，防止用户切窗后锁死全系统键盘。
+fn cancel_dropdown_drag() {
+    let active = SETTINGS_STATE.with(|cell| cell.try_borrow_mut().ok()
+        .and_then(|mut g| g.as_mut().map(|st| st.dropdown_drag_offset.take().is_some()))
+        .unwrap_or(false));
+    if active {
+        release_window_capture();
+        render_settings();
+    }
+}
+
 fn cancel_hotkey_capture_if_active() {
     let was_capturing = SETTINGS_STATE.with(|cell| {
         let Ok(mut guard) = cell.try_borrow_mut() else {
@@ -1475,11 +1508,13 @@ unsafe extern "system" fn settings_wnd_proc(
         WM_PAINT => paint_window(hwnd, render_settings),
         WM_ACTIVATE => {
             if (wparam.0 & 0xFFFF) == WA_INACTIVE as usize {
+                cancel_dropdown_drag();
                 cancel_hotkey_capture_if_active();
             }
             LRESULT(0)
         }
         WM_KILLFOCUS => {
+            cancel_dropdown_drag();
             cancel_hotkey_capture_if_active();
             LRESULT(0)
         }
@@ -1512,6 +1547,7 @@ unsafe extern "system" fn settings_wnd_proc(
         }
         WM_KEYDOWN => {
             if wparam.0 as u16 == VK_ESCAPE.0 {
+                cancel_dropdown_drag();
                 let cancelled_sub = SETTINGS_STATE.with(|cell| {
                     let Ok(mut guard) = cell.try_borrow_mut() else {
                         return false;
@@ -1561,6 +1597,7 @@ unsafe extern "system" fn settings_wnd_proc(
                 let s = st.dpi as f32 / 96.0;
                 let mx = client_pt.x as f32 / s;
                 let my = client_pt.y as f32 / s;
+                if st.dropdown_drag_offset.is_some() { return false; }
                 if let Some((kind, anchor)) = st.open_dropdown {
                     let labels = dropdown_labels(kind, &st.font_names);
                     let pop = dropdown_popup_rect(
@@ -1635,6 +1672,13 @@ unsafe extern "system" fn settings_wnd_proc(
                 if let Some((kind, anchor)) = st.open_dropdown {
                     let labels = dropdown_labels(kind, &st.font_names);
                     let pop = dropdown_popup_rect(anchor, labels.len(), dd_item_h, st.win_h, m.title_bar_h, kind);
+                    if let Some(offset) = st.dropdown_drag_offset {
+                        if let Some(track) = dropdown_scroll_track(pop, labels.len(), dd_item_h) {
+                            st.dropdown_scroll = dropdown_scroll_for_pointer(track, labels.len() as f32 * dd_item_h, my, offset);
+                            st.hovered_dropdown_opt = None;
+                            return true;
+                        }
+                    }
                     new_dd_opt = dropdown_hit_option(
                         pop,
                         labels.len(),
@@ -1717,6 +1761,21 @@ unsafe extern "system" fn settings_wnd_proc(
                 if let Some((kind, anchor)) = st.open_dropdown {
                     let labels = dropdown_labels(kind, &st.font_names);
                     let pop = dropdown_popup_rect(anchor, labels.len(), dd_item_h, st.win_h, m.title_bar_h, kind);
+                    if let Some(track) = dropdown_scroll_track(pop, labels.len(), dd_item_h)
+                        && pop.contains(mx, my) && mx >= track.x {
+                        let content_h = labels.len() as f32 * dd_item_h;
+                        let thumb = dropdown_thumb(track, content_h, st.dropdown_scroll);
+                        let offset = if my >= thumb.y && my <= thumb.bottom() {
+                            my - thumb.y
+                        } else {
+                            thumb.h * 0.5
+                        };
+                        st.dropdown_drag_offset = Some(offset);
+                        st.dropdown_scroll = dropdown_scroll_for_pointer(track, content_h, my, offset);
+                        st.hovered_dropdown_opt = None;
+                        st.pressed = None;
+                        return DownAct::CapturePressed;
+                    }
                     let hit_opt = dropdown_hit_option(
                         pop,
                         labels.len(),
@@ -1866,6 +1925,9 @@ unsafe extern "system" fn settings_wnd_proc(
                 let Some(st) = guard.as_mut() else {
                     return (false, PostAct::None);
                 };
+                if st.dropdown_drag_offset.take().is_some() {
+                    return (true, PostAct::Redraw);
+                }
                 let Some(pressed) = st.pressed.take() else {
                     return (false, PostAct::None);
                 };
@@ -2121,7 +2183,7 @@ unsafe extern "system" fn settings_wnd_proc(
             let need_draw = SETTINGS_STATE.with(|cell| {
                 cell.try_borrow_mut()
                     .ok()
-                    .and_then(|mut g| g.as_mut().map(|st| st.pressed.take().is_some()))
+                    .and_then(|mut g| g.as_mut().map(|st| st.pressed.take().is_some() | st.dropdown_drag_offset.take().is_some()))
                     .unwrap_or(false)
             });
             if need_draw {
@@ -2130,6 +2192,7 @@ unsafe extern "system" fn settings_wnd_proc(
             LRESULT(0)
         }
         WM_DPICHANGED => {
+            cancel_dropdown_drag();
             let cur_size = SETTINGS_STATE.with(|cell| {
                 cell.try_borrow()
                     .ok()
@@ -2189,6 +2252,24 @@ unsafe extern "system" fn settings_wnd_proc(
 mod tests {
     use super::*;
     use crate::ui::gpu::content_typography_for;
+
+    #[test]
+    fn scrollbar_lane_never_selects_font_and_drag_reaches_both_ends() {
+        let pop = RectF::new(10.0, 20.0, 270.0, 176.0);
+        let count = 100;
+        let item_h = 28.0;
+        let track = dropdown_scroll_track(pop, count, item_h).unwrap();
+        let content_h = count as f32 * item_h;
+        let thumb = dropdown_thumb(track, content_h, 0.0);
+        let offset = thumb.h / 2.0;
+        assert_eq!(dropdown_hit_option(pop, count, 0.0, item_h, track.x + 5.0, track.y + offset), None);
+        assert_eq!(dropdown_hit_option(pop, count, 0.0, item_h, pop.x + 20.0, track.y + 10.0), Some(0));
+        assert_eq!(dropdown_scroll_for_pointer(track, content_h, track.y - 50.0, offset), 0.0);
+        assert_eq!(dropdown_scroll_for_pointer(track, content_h, track.bottom() + 50.0, offset), content_h - track.h);
+        let initial = 720.0;
+        let current = dropdown_thumb(track, content_h, initial);
+        assert!((dropdown_scroll_for_pointer(track, content_h, current.y + offset, offset) - initial).abs() < 0.01);
+    }
 
     #[test]
     fn todo_font_dropdown_preserves_exact_sizes_and_families() {
