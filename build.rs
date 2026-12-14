@@ -33,8 +33,8 @@ fn main() {
     let app_manifest_xml = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="{version_dots}" processorArchitecture="*" name="li5bo5.WinKit" type="win32"/>
-  <description>WinKit</description>
+  <assemblyIdentity version="{version_dots}" processorArchitecture="*" name="DivineYun.I-TODO" type="win32"/>
+  <description>I-TODO</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
@@ -82,12 +82,12 @@ BEGIN
         BLOCK "080404B0"
         BEGIN
             VALUE "CompanyName", "li5bo5\0"
-            VALUE "FileDescription", "WinKit\0"
+            VALUE "FileDescription", "I-TODO\0"
             VALUE "FileVersion", "{display_ver}\0"
-            VALUE "InternalName", "WinKit\0"
+            VALUE "InternalName", "I-TODO\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 li5bo5\0"
-            VALUE "OriginalFilename", "WinKit.exe\0"
-            VALUE "ProductName", "WinKit\0"
+            VALUE "OriginalFilename", "I-TODO.exe\0"
+            VALUE "ProductName", "I-TODO\0"
             VALUE "ProductVersion", "{display_ver}\0"
         END
     END

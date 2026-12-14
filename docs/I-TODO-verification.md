@@ -1,6 +1,6 @@
 # I-TODO candidate verification
 
-The candidate is not a formal release. CI: cargo check --locked --all-targets, cargo test --locked, cargo build --locked --release on Windows x64. Keep the original WinKit closed during testing (shared upstream hotkeys, mutex and registry autostart identity); extract this ZIP in a separate writable directory, never over an existing WinKit installation. Do not enable autostart until identity isolation is implemented.
+The candidate is not a formal release. CI: cargo check --locked --all-targets, cargo test --locked, cargo build --locked --release on Windows x64. Keep the original WinKit closed during testing (the global hotkeys and clipboard hook can conflict, despite distinct mutex and autostart registry identities); extract this ZIP in a separate writable directory, never over an existing WinKit installation. Test autostart only after verifying the I-TODO registry value.
 
 Manual checks on Windows 11:
 - Create, edit, delete, restore, complete, drag and reorder test tasks.

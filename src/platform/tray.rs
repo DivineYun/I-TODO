@@ -50,7 +50,7 @@ impl SystemTray {
     fn build_nid(&self) -> NOTIFYICONDATAW {
         let mut tip = [0u16; 128];
         let ver = crate::domain::model::format_display_version(env!("CARGO_PKG_VERSION"));
-        let label = format!("WinKit v{ver}");
+        let label = format!("I-TODO (WinKit v{ver} base)");
         for (dst, src) in tip.iter_mut().zip(label.encode_utf16()) {
             *dst = src;
         }

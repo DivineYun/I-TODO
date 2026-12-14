@@ -260,7 +260,7 @@ fn resolve_base_color_and_darkness(theme_mode: &str) -> ((u8, u8, u8), bool) {
 }
 
 const RUN_SUBKEY: PCWSTR = w!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run");
-const RUN_VALUE_NAME: PCWSTR = w!("WinKit");
+const RUN_VALUE_NAME: PCWSTR = w!("I-TODO");
 
 /// 读取当前是否启用开机自启（校验非空白且指向当前可执行文件路径，对齐 C# `AutoStartHelper.IsAutoStartEnabled`）。
 pub fn is_auto_start_enabled() -> bool {

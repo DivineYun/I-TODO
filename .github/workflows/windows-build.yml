@@ -34,7 +34,7 @@ jobs:
       - name: Assemble portable test package
         run: |
           New-Item -ItemType Directory -Path 'dist/I-TODO' -Force | Out-Null
-          Copy-Item 'target/release/WinKit.exe' 'dist/I-TODO/I-TODO.exe'
+          Copy-Item 'target/release/I-TODO.exe' 'dist/I-TODO/I-TODO.exe'
           Copy-Item LICENSE, README.md 'dist/I-TODO'
           Set-Content -Path 'dist/I-TODO/SOURCE.txt' -Value "Source: https://github.com/DivineYun/I-TODO/tree/$env:GITHUB_SHA"
           Get-FileHash 'dist/I-TODO/I-TODO.exe' -Algorithm SHA256 | Format-List | Out-File 'dist/I-TODO/SHA256.txt'

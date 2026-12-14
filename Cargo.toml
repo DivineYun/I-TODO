@@ -5,7 +5,7 @@ edition = "2024"
 description = "Windows 轻量桌面效率工具套件（待办清单 / 剪贴板历史 / 常用短语）"
 
 [[bin]]
-name = "WinKit"
+name = "I-TODO"
 path = "src/main.rs"
 
 [dependencies]

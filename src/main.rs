@@ -97,7 +97,7 @@ use winkit::ui::windows::window_shell::{
 };
 
 /// 系统级单实例互斥体名称（与 C# v2.11.4 严格保持一致，防止新旧版本双开）。
-const SINGLE_INSTANCE_MUTEX_NAME: PCWSTR = w!("WinKit_SingleInstance_Mutex_li5bo5");
+const SINGLE_INSTANCE_MUTEX_NAME: PCWSTR = w!("I_TODO_SingleInstance_Mutex_DivineYun");
 const DISPATCHER_CLASS: PCWSTR = w!("WinKit_AppDispatcher_v3");
 const WM_APP_SHOW_QUICK_PHRASE: u32 = WM_APP + 110;
 const WM_DWMCOLORIZATIONCOLORCHANGED: u32 = 0x0320;

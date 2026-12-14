@@ -639,17 +639,24 @@ fn current_dropdown_selected_index(draft: &AppSettings, kind: DropdownKind, font
     }
 }
 
-fn dropdown_max_scroll(count: usize, item_h: f32) -> f32 {
-    let visible = count.min(DROPDOWN_MAX_VISIBLE) as f32;
+fn dropdown_limit(kind: DropdownKind) -> usize {
+    match kind {
+        DropdownKind::TodoFontFamily | DropdownKind::TodoFontSize => 6,
+        _ => DROPDOWN_MAX_VISIBLE,
+    }
+}
+
+fn dropdown_max_scroll(count: usize, item_h: f32, kind: DropdownKind) -> f32 {
+    let visible = count.min(dropdown_limit(kind)) as f32;
     ((count as f32 - visible) * item_h).max(0.0)
 }
 
-fn dropdown_initial_scroll(selected_idx: usize, count: usize, item_h: f32) -> f32 {
-    let max_s = dropdown_max_scroll(count, item_h);
+fn dropdown_initial_scroll(selected_idx: usize, count: usize, item_h: f32, kind: DropdownKind) -> f32 {
+    let max_s = dropdown_max_scroll(count, item_h, kind);
     if max_s <= 0.0 {
         return 0.0;
     }
-    let center_offset = ((selected_idx as f32) - 1.0) * item_h;
+    let center_offset = ((selected_idx as f32) - ((dropdown_limit(kind) - 1) / 2) as f32) * item_h;
     center_offset.clamp(0.0, max_s)
 }
 
@@ -659,14 +666,16 @@ fn dropdown_popup_rect(
     item_h: f32,
     win_h: f32,
     title_h: f32,
+    kind: DropdownKind,
 ) -> RectF {
-    let visible_count = count.clamp(1, DROPDOWN_MAX_VISIBLE) as f32;
+    let visible_count = count.clamp(1, dropdown_limit(kind)) as f32;
     let total_h = visible_count * item_h + DROPDOWN_PAD_Y * 2.0;
     let mut top = anchor.bottom() + 3.0;
     if top + total_h > win_h - 8.0 {
         top = (anchor.y - total_h - 3.0).max(title_h + 4.0);
     }
-    RectF::new(anchor.x, top, anchor.w, total_h)
+    let width = if kind == DropdownKind::TodoFontFamily { anchor.w.max(270.0).min((anchor.right() - H_PAD).max(anchor.w)) } else { anchor.w };
+    RectF::new(anchor.right() - width, top, width, total_h)
 }
 
 fn dropdown_hit_option(
@@ -1172,9 +1181,9 @@ fn render_settings() {
             // 置于所有裁剪区与底栏之后的最顶层叠加绘制展开下拉浮层菜单（最多展示 3 项，超出可滚轮滚动）
             if let Some((kind, anchor)) = st.open_dropdown {
                 let labels = dropdown_labels(kind, &st.font_names);
-                let pop_rc = dropdown_popup_rect(anchor, labels.len(), dd_item_h, win_h, m.title_bar_h);
-                let scrollable = labels.len() > DROPDOWN_MAX_VISIBLE;
-                let max_dd_scroll = dropdown_max_scroll(labels.len(), dd_item_h);
+                let pop_rc = dropdown_popup_rect(anchor, labels.len(), dd_item_h, win_h, m.title_bar_h, kind);
+                let scrollable = labels.len() > dropdown_limit(kind);
+                let max_dd_scroll = dropdown_max_scroll(labels.len(), dd_item_h, kind);
                 let dd_scroll = st.dropdown_scroll.clamp(0.0, max_dd_scroll);
                 let sel_idx = current_dropdown_selected_index(&st.draft, kind, &st.font_names);
                 unsafe {
@@ -1560,9 +1569,10 @@ unsafe extern "system" fn settings_wnd_proc(
                         dd_item_h,
                         st.win_h,
                         m.title_bar_h,
+                        kind,
                     );
                     if pt_ok && pop.contains(mx, my) {
-                        let max_dd = dropdown_max_scroll(labels.len(), dd_item_h);
+                        let max_dd = dropdown_max_scroll(labels.len(), dd_item_h, kind);
                         if max_dd > 0.0 {
                             let step = (delta / 120.0) * dd_item_h;
                             st.dropdown_scroll = (st.dropdown_scroll - step).clamp(0.0, max_dd);
@@ -1624,7 +1634,7 @@ unsafe extern "system" fn settings_wnd_proc(
                 let mut new_dd_opt = None;
                 if let Some((kind, anchor)) = st.open_dropdown {
                     let labels = dropdown_labels(kind, &st.font_names);
-                    let pop = dropdown_popup_rect(anchor, labels.len(), dd_item_h, st.win_h, m.title_bar_h);
+                    let pop = dropdown_popup_rect(anchor, labels.len(), dd_item_h, st.win_h, m.title_bar_h, kind);
                     new_dd_opt = dropdown_hit_option(
                         pop,
                         labels.len(),
@@ -1706,7 +1716,7 @@ unsafe extern "system" fn settings_wnd_proc(
                 // 优先处理展开中的下拉浮层
                 if let Some((kind, anchor)) = st.open_dropdown {
                     let labels = dropdown_labels(kind, &st.font_names);
-                    let pop = dropdown_popup_rect(anchor, labels.len(), dd_item_h, st.win_h, m.title_bar_h);
+                    let pop = dropdown_popup_rect(anchor, labels.len(), dd_item_h, st.win_h, m.title_bar_h, kind);
                     let hit_opt = dropdown_hit_option(
                         pop,
                         labels.len(),
@@ -1931,7 +1941,7 @@ unsafe extern "system" fn settings_wnd_proc(
                                 let count = dropdown_labels(kind, &st.font_names).len();
                                 let sel_idx = current_dropdown_selected_index(&st.draft, kind, &st.font_names);
                                 st.open_dropdown = Some((kind, rc));
-                                st.dropdown_scroll = dropdown_initial_scroll(sel_idx, count, dd_item_h);
+                                st.dropdown_scroll = dropdown_initial_scroll(sel_idx, count, dd_item_h, kind);
                                 st.hovered_dropdown_opt = None;
                                 PostAct::Redraw
                             } else {
@@ -2188,6 +2198,8 @@ mod tests {
         assert_eq!(labels.len(), 38);
         assert_eq!(labels[current_dropdown_selected_index(&settings, DropdownKind::TodoFontSize, &fonts)], "37 DIP");
         assert_eq!(current_dropdown_selected_index(&settings, DropdownKind::TodoFontFamily, &fonts), 1);
+        assert_eq!(dropdown_limit(DropdownKind::TodoFontSize), 6);
+        assert_eq!(dropdown_max_scroll(labels.len(), 28.0, DropdownKind::TodoFontSize), 32.0 * 28.0);
     }
 
     #[test]
@@ -2196,15 +2208,15 @@ mod tests {
         let item_h = std_m.settings_dd_item_h;
         let win_h = std_m.settings_h;
         let anchor = RectF::new(184.0, 200.0, 132.0, std_m.settings_ctrl_h);
-        let pop_font = dropdown_popup_rect(anchor, FONT_SIZE_OPTS.len(), item_h, win_h, std_m.title_bar_h);
+        let pop_font = dropdown_popup_rect(anchor, FONT_SIZE_OPTS.len(), item_h, win_h, std_m.title_bar_h, DropdownKind::ContentFontSize);
         // 4 档字号（小 / 标准 / 大 / 特大）严格限高 3 项 = 3 * item_h + 2 * DROPDOWN_PAD_Y
         let expected_h = 3.0 * item_h + DROPDOWN_PAD_Y * 2.0;
         assert_eq!(pop_font.h, expected_h);
-        assert_eq!(dropdown_max_scroll(FONT_SIZE_OPTS.len(), item_h), item_h);
+        assert_eq!(dropdown_max_scroll(FONT_SIZE_OPTS.len(), item_h, DropdownKind::ContentFontSize), item_h);
 
         // 选中默认“标准”（index=1）时 scroll=0；选中末项“特大”（index=3）时滚动至底部
-        assert_eq!(dropdown_initial_scroll(1, FONT_SIZE_OPTS.len(), item_h), 0.0);
-        let bottom_scroll = dropdown_initial_scroll(3, FONT_SIZE_OPTS.len(), item_h);
+        assert_eq!(dropdown_initial_scroll(1, FONT_SIZE_OPTS.len(), item_h, DropdownKind::ContentFontSize), 0.0);
+        let bottom_scroll = dropdown_initial_scroll(3, FONT_SIZE_OPTS.len(), item_h, DropdownKind::ContentFontSize);
         assert_eq!(bottom_scroll, item_h);
         // 在滚动到底部时，点击第 3 个可见槽位应命中末项“特大”（index=3）
         let hit_last = dropdown_hit_option(
@@ -2218,9 +2230,9 @@ mod tests {
         assert_eq!(hit_last, Some(3));
 
         // 对 6 项透明度下拉同样限高 3 项且最大滚动为 3 * item_h
-        let pop_op = dropdown_popup_rect(anchor, OPACITY_OPTS.len(), item_h, win_h, std_m.title_bar_h);
+        let pop_op = dropdown_popup_rect(anchor, OPACITY_OPTS.len(), item_h, win_h, std_m.title_bar_h, DropdownKind::Opacity);
         assert_eq!(pop_op.h, expected_h);
-        assert_eq!(dropdown_max_scroll(OPACITY_OPTS.len(), item_h), 3.0 * item_h);
+        assert_eq!(dropdown_max_scroll(OPACITY_OPTS.len(), item_h, DropdownKind::Opacity), 3.0 * item_h);
 
         // 验证特大字号下窗口尺寸、行高与下拉项高同步放大，左侧标签宽度充裕不截断，且右列网格为偶数对齐
         let xl_m = content_typography_for(FONT_SIZE_EXTRA_LARGE);
