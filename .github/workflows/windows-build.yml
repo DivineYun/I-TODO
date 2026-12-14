@@ -1,0 +1,48 @@
+name: Windows candidate build
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-x64:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out exact source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare stable Rust
+        run: |
+          rustup update stable
+          rustup default stable
+          rustc --version
+          cargo --version
+      - name: Check all targets
+        run: cargo check --locked --all-targets
+      - name: Run tests
+        run: cargo test --locked -- --test-threads=1
+      - name: Build release executable
+        run: cargo build --locked --release
+      - name: Assemble portable test package
+        run: |
+          New-Item -ItemType Directory -Path 'dist/I-TODO' -Force | Out-Null
+          Copy-Item 'target/release/WinKit.exe' 'dist/I-TODO/I-TODO.exe'
+          Copy-Item LICENSE, README.md 'dist/I-TODO'
+          Set-Content -Path 'dist/I-TODO/SOURCE.txt' -Value "Source: https://github.com/DivineYun/I-TODO/tree/$env:GITHUB_SHA"
+          Get-FileHash 'dist/I-TODO/I-TODO.exe' -Algorithm SHA256 | Format-List | Out-File 'dist/I-TODO/SHA256.txt'
+          Compress-Archive -Path 'dist/I-TODO' -DestinationPath 'dist/I-TODO-windows-x64.zip'
+      - name: Upload candidate ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: I-TODO-windows-x64-candidate
+          path: dist/I-TODO-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
