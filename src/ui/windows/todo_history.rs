@@ -328,7 +328,7 @@ fn clear_btn_rect(w_dip: f32, h_dip: f32, m: &ContentTypography) -> RectF {
 
 fn ensure_card_heights(st: &mut HistoryState) {
     let text_w = (st.width_dip - H_PAD * 2.0 - 70.0).max(60.0);
-    let m = st.gpu.content_metrics();
+    let m = st.gpu.todo_metrics();
     let lh = m.todo_line_h;
     let key = (text_w.to_bits(), lh.to_bits());
     if !st.heights_dirty && st.cached_heights.len() == st.items.len() && st.last_measured_key == key
@@ -469,7 +469,7 @@ fn render_history() {
                                 card_rc.x + 12.0,
                                 card_rc.y + 7.0,
                                 text_w.max(20.0),
-                                (ch - meta_reserve).max(m.todo_line_h),
+                                (ch - meta_reserve).max(gpu.todo_metrics().todo_line_h),
                             ),
                             p.text_primary,
                         );

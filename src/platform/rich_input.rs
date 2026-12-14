@@ -868,12 +868,12 @@ pub fn system_dc_dpi() -> f32 {
     })
 }
 
-fn build_char_format(font_dip: f32, weight: u16, is_dark: bool, window_dpi: u32) -> CHARFORMAT2W {
+fn build_char_format(font_dip: f32, weight: u16, is_dark: bool, window_dpi: u32, font_family: &str) -> CHARFORMAT2W {
     let dc_dpi = system_dc_dpi();
     let y_height = ((font_dip * 15.0 * (window_dpi.max(96) as f32)) / dc_dpi).round() as i32;
 
     let mut face = [0u16; 32];
-    for (dst, src) in face.iter_mut().zip("Microsoft YaHei UI".encode_utf16()) {
+    for (dst, src) in face.iter_mut().take(31).zip(font_family.encode_utf16()) {
         *dst = src;
     }
     let text_col = if is_dark {
@@ -944,6 +944,7 @@ pub struct WindowlessRichEdit {
     its2: Option<ITextServices2>,
     font_dip: f32,
     font_weight: u16,
+    font_family: String,
     is_focused: bool,
     ime_composing: bool,
 }
@@ -973,7 +974,7 @@ impl WindowlessRichEdit {
             rect_px: Cell::new(rect_px),
             dpi: Cell::new(dpi.max(96)),
             is_dark: AtomicBool::new(is_dark),
-            char_fmt: Cell::new(build_char_format(font_dip, font_weight, is_dark, dpi)),
+            char_fmt: Cell::new(build_char_format(font_dip, font_weight, is_dark, dpi, "Microsoft YaHei UI")),
             para_fmt: Cell::new(build_para_format()),
             caret_x: AtomicI32::new(rect_px.left),
             caret_y: AtomicI32::new(rect_px.top),
@@ -1065,6 +1066,7 @@ impl WindowlessRichEdit {
                 its2: Some(its2),
                 font_dip,
                 font_weight,
+                font_family: "Microsoft YaHei UI".to_owned(),
                 is_focused: false,
                 ime_composing: false,
             })
@@ -1142,7 +1144,7 @@ impl WindowlessRichEdit {
         }
         if old_dpi != dpi.max(96) || old_dark != is_dark {
             h.char_fmt
-                .set(build_char_format(self.font_dip, self.font_weight, is_dark, dpi));
+                .set(build_char_format(self.font_dip, self.font_weight, is_dark, dpi, &self.font_family));
             mask |= TXTBIT_CHARFORMATCHANGE;
         }
         if mask != 0 {
@@ -1163,7 +1165,7 @@ impl WindowlessRichEdit {
         let dpi = h.dpi.get().max(96);
         let is_dark = h.is_dark.load(Ordering::Relaxed);
         h.char_fmt
-            .set(build_char_format(font_dip, self.font_weight, is_dark, dpi));
+            .set(build_char_format(font_dip, self.font_weight, is_dark, dpi, &self.font_family));
         h.caret_h.store(
             ((font_dip * 1.40) * (dpi as f32 / 96.0)).round().max(14.0) as i32,
             Ordering::Relaxed,
@@ -1172,6 +1174,17 @@ impl WindowlessRichEdit {
             let _ = self
                 .its2()
                 .OnTxPropertyBitsChange(TXTBIT_CHARFORMATCHANGE, TXTBIT_CHARFORMATCHANGE);
+        }
+        h.needs_redraw.store(true, Ordering::Relaxed);
+    }
+
+    pub fn set_font_family(&mut self, family: &str) {
+        if self.font_family == family { return; }
+        self.font_family = family.to_owned();
+        let h = self.host();
+        h.char_fmt.set(build_char_format(self.font_dip, self.font_weight, h.is_dark.load(Ordering::Relaxed), h.dpi.get(), &self.font_family));
+        unsafe {
+            let _ = self.its2().OnTxPropertyBitsChange(TXTBIT_CHARFORMATCHANGE, TXTBIT_CHARFORMATCHANGE);
         }
         h.needs_redraw.store(true, Ordering::Relaxed);
     }

@@ -1,3 +1,9 @@
+# I-TODO — WinKit 派生版（开发中）
+
+基于 [WinKit 3.2.0](https://github.com/li5bo5/WinKit) 的定制版，保留上游作者署名与 AGPL-3.0 许可证。修改内容：独立待办字体与 12–48 DIP 字号，实时预览、保存与取消回滚；菜单和其他工具保留原有全局字号。Windows 已安装且 RichEdit 可表示的字体可在偏好设置 → 待办清单中选择。默认跟随原全局字号，兼容旧配置。未完成 Windows 真机验收，不作为正式发布。
+
+上游基线：232b496cd9eac27f2af58348c1c1c38f4e3530b3。
+
 # WinKit
 
 原生 Windows 桌面效率工具套件，深度整合**待办清单**、**高级剪贴板**与**常用短语**三大高频效率模块。底层基于 **100% 原生 Rust + Win32 + DirectComposition / Direct2D / DirectWrite** 构建，纯半透明零延迟界面，绿色免安装、双击即用。

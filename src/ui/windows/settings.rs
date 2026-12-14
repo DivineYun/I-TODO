@@ -27,7 +27,7 @@ use crate::domain::hotkey::{
 };
 use crate::domain::model::{
     AppSettings, FONT_SIZE_EXTRA_LARGE, FONT_SIZE_LARGE, FONT_SIZE_SMALL, FONT_SIZE_STANDARD,
-    normalize_content_font_size,
+    normalize_content_font_size, normalize_todo_font_size,
 };
 use crate::platform::hooks::{
     MOD_MASK_ALT, MOD_MASK_CTRL, MOD_MASK_SHIFT, MOD_MASK_WIN, set_hotkey_capturing,
@@ -113,7 +113,7 @@ const FONT_SIZE_OPTS: &[(&str, i32)] = &[
 ];
 
 /// 主题、不透明度与内容字号实时预览回调签名别名。
-pub type ThemePreviewCallback = Rc<dyn Fn(&str, i32, i32)>;
+pub type ThemePreviewCallback = Rc<dyn Fn(&AppSettings)>;
 
 /// 偏好设置窗口与主应用协调回调。
 pub struct SettingsCallbacks {
@@ -132,6 +132,8 @@ enum DropdownKind {
     ThemeMode,
     Opacity,
     ContentFontSize,
+    TodoFontSize,
+    TodoFontFamily,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,6 +172,8 @@ enum ControlId {
     CmbTheme,
     CmbOpacity,
     CmbFontSize,
+    CmbTodoFontSize,
+    CmbTodoFontFamily,
     ChkAutoStart,
 }
 
@@ -183,6 +187,8 @@ impl ControlId {
             Self::CmbTheme => Some(DropdownKind::ThemeMode),
             Self::CmbOpacity => Some(DropdownKind::Opacity),
             Self::CmbFontSize => Some(DropdownKind::ContentFontSize),
+            Self::CmbTodoFontSize => Some(DropdownKind::TodoFontSize),
+            Self::CmbTodoFontFamily => Some(DropdownKind::TodoFontFamily),
             _ => None,
         }
     }
@@ -208,6 +214,7 @@ struct SettingsState {
 
     original_settings: AppSettings,
     draft: AppSettings,
+    font_names: Vec<String>,
     pre_pass_pinned: bool,
     auto_start: bool,
     palette: ThemePalette,
@@ -260,7 +267,7 @@ fn right_ctrl_w(card_w: f32) -> f32 {
 
 fn estimate_content_height(m: &ContentTypography) -> f32 {
     8.0 + 4.0 * group_header_step(m)
-        + 22.0 * m.settings_row_h
+        + 24.0 * m.settings_row_h
         + 4.0 * (CARD_PAD_Y * 2.0)
         + 3.0 * CARD_GAP_Y
         + 16.0
@@ -329,6 +336,7 @@ pub fn show_settings_window(
     }
 
     let init_pinned = current_settings.todo_is_pinned;
+    let font_names = gpu.installed_font_names();
     let state = SettingsState {
         hwnd,
         dpi: actual_dpi,
@@ -339,6 +347,7 @@ pub fn show_settings_window(
         paths,
         callbacks,
         original_settings: current_settings.clone(),
+        font_names,
         draft: current_settings,
         pre_pass_pinned: init_pinned,
         auto_start: is_auto_start_enabled(),
@@ -575,19 +584,21 @@ fn label_for_str<'a>(opts: &[(&'a str, &str)], value: &str) -> &'a str {
         .unwrap_or(opts[0].0)
 }
 
-fn dropdown_labels(kind: DropdownKind) -> Vec<&'static str> {
+fn dropdown_labels(kind: DropdownKind, font_names: &[String]) -> Vec<String> {
     match kind {
-        DropdownKind::RetentionDays => RETENTION_OPTS.iter().map(|(l, _)| *l).collect(),
-        DropdownKind::PasteMaxItems => PASTE_MAX_OPTS.iter().map(|(l, _)| *l).collect(),
-        DropdownKind::ImageDays => IMG_DAYS_OPTS.iter().map(|(l, _)| *l).collect(),
-        DropdownKind::ImageMaxMb => IMG_MB_OPTS.iter().map(|(l, _)| *l).collect(),
-        DropdownKind::ThemeMode => THEME_OPTS.iter().map(|(l, _)| *l).collect(),
-        DropdownKind::Opacity => OPACITY_OPTS.iter().map(|(l, _)| *l).collect(),
-        DropdownKind::ContentFontSize => FONT_SIZE_OPTS.iter().map(|(l, _)| *l).collect(),
+        DropdownKind::RetentionDays => RETENTION_OPTS.iter().map(|(l, _)| (*l).to_owned()).collect(),
+        DropdownKind::PasteMaxItems => PASTE_MAX_OPTS.iter().map(|(l, _)| (*l).to_owned()).collect(),
+        DropdownKind::ImageDays => IMG_DAYS_OPTS.iter().map(|(l, _)| (*l).to_owned()).collect(),
+        DropdownKind::ImageMaxMb => IMG_MB_OPTS.iter().map(|(l, _)| (*l).to_owned()).collect(),
+        DropdownKind::ThemeMode => THEME_OPTS.iter().map(|(l, _)| (*l).to_owned()).collect(),
+        DropdownKind::Opacity => OPACITY_OPTS.iter().map(|(l, _)| (*l).to_owned()).collect(),
+        DropdownKind::ContentFontSize => FONT_SIZE_OPTS.iter().map(|(l, _)| (*l).to_owned()).collect(),
+        DropdownKind::TodoFontSize => std::iter::once("跟随全局".to_owned()).chain((12..=48).map(|n| format!("{n} DIP"))).collect(),
+        DropdownKind::TodoFontFamily => std::iter::once("默认字体".to_owned()).chain(font_names.iter().cloned()).collect(),
     }
 }
 
-fn current_dropdown_selected_index(draft: &AppSettings, kind: DropdownKind) -> usize {
+fn current_dropdown_selected_index(draft: &AppSettings, kind: DropdownKind, font_names: &[String]) -> usize {
     match kind {
         DropdownKind::RetentionDays => RETENTION_OPTS
             .iter()
@@ -620,6 +631,11 @@ fn current_dropdown_selected_index(draft: &AppSettings, kind: DropdownKind) -> u
                 .position(|(_, v)| *v == norm)
                 .unwrap_or(0)
         }
+        DropdownKind::TodoFontSize => {
+            let size = normalize_todo_font_size(draft.todo_font_size);
+            if size == 0 { 0 } else { (size - 11) as usize }
+        }
+        DropdownKind::TodoFontFamily => font_names.iter().position(|name| name == &draft.todo_font_family).map_or(0, |i| i + 1),
     }
 }
 
@@ -767,7 +783,7 @@ fn render_settings() {
             // ── 分组 1：待办清单 ──
             draw_text(ctx, "待办清单", &fmt_bold, RectF::new(card_x + 2.0, y, card_w, grp_label_h), p.text_secondary);
             y += grp_step;
-            let card1_h = 6.0 * row_h + CARD_PAD_Y * 2.0;
+            let card1_h = 8.0 * row_h + CARD_PAD_Y * 2.0;
             draw_card(ctx, RectF::new(card_x, y, card_w, card1_h), p);
             let mut ry = y + CARD_PAD_Y;
 
@@ -854,6 +870,28 @@ fn render_settings() {
                 p,
             );
             hits.push(HitItem { id: ControlId::BtnResetBounds, rect: rb_rc });
+            ry += row_h;
+            draw_card_divider(ctx, ry, div_l, div_r, p);
+            let family_label = if st.draft.todo_font_family.is_empty() { "默认字体" } else { &st.draft.todo_font_family };
+            let family_rc = draw_dropdown_row(
+                ctx, gpu, p, &m, card_x, card_w, ctrl_w, ry,
+                "待办正文字体", family_label,
+                st.open_dropdown.is_some_and(|(k, _)| k == DropdownKind::TodoFontFamily),
+                st.hovered_control == Some(ControlId::CmbTodoFontFamily),
+                is_ctrl_pressed(ControlId::CmbTodoFontFamily),
+            );
+            hits.push(HitItem { id: ControlId::CmbTodoFontFamily, rect: family_rc });
+            ry += row_h;
+            draw_card_divider(ctx, ry, div_l, div_r, p);
+            let size_label = if st.draft.todo_font_size == 0 { "跟随全局".to_owned() } else { format!("{} DIP", normalize_todo_font_size(st.draft.todo_font_size)) };
+            let size_rc = draw_dropdown_row(
+                ctx, gpu, p, &m, card_x, card_w, ctrl_w, ry,
+                "待办正文字号", &size_label,
+                st.open_dropdown.is_some_and(|(k, _)| k == DropdownKind::TodoFontSize),
+                st.hovered_control == Some(ControlId::CmbTodoFontSize),
+                is_ctrl_pressed(ControlId::CmbTodoFontSize),
+            );
+            hits.push(HitItem { id: ControlId::CmbTodoFontSize, rect: size_rc });
             y += card1_h + CARD_GAP_Y;
 
             // ── 分组 2：常用短语 ──
@@ -1133,12 +1171,12 @@ fn render_settings() {
 
             // 置于所有裁剪区与底栏之后的最顶层叠加绘制展开下拉浮层菜单（最多展示 3 项，超出可滚轮滚动）
             if let Some((kind, anchor)) = st.open_dropdown {
-                let labels = dropdown_labels(kind);
+                let labels = dropdown_labels(kind, &st.font_names);
                 let pop_rc = dropdown_popup_rect(anchor, labels.len(), dd_item_h, win_h, m.title_bar_h);
                 let scrollable = labels.len() > DROPDOWN_MAX_VISIBLE;
                 let max_dd_scroll = dropdown_max_scroll(labels.len(), dd_item_h);
                 let dd_scroll = st.dropdown_scroll.clamp(0.0, max_dd_scroll);
-                let sel_idx = current_dropdown_selected_index(&st.draft, kind);
+                let sel_idx = current_dropdown_selected_index(&st.draft, kind, &st.font_names);
                 unsafe {
                     let fill_rr = D2D1_ROUNDED_RECT {
                         rect: pop_rc.to_d2d(),
@@ -1515,7 +1553,7 @@ unsafe extern "system" fn settings_wnd_proc(
                 let mx = client_pt.x as f32 / s;
                 let my = client_pt.y as f32 / s;
                 if let Some((kind, anchor)) = st.open_dropdown {
-                    let labels = dropdown_labels(kind);
+                    let labels = dropdown_labels(kind, &st.font_names);
                     let pop = dropdown_popup_rect(
                         anchor,
                         labels.len(),
@@ -1585,7 +1623,7 @@ unsafe extern "system" fn settings_wnd_proc(
 
                 let mut new_dd_opt = None;
                 if let Some((kind, anchor)) = st.open_dropdown {
-                    let labels = dropdown_labels(kind);
+                    let labels = dropdown_labels(kind, &st.font_names);
                     let pop = dropdown_popup_rect(anchor, labels.len(), dd_item_h, st.win_h, m.title_bar_h);
                     new_dd_opt = dropdown_hit_option(
                         pop,
@@ -1650,7 +1688,7 @@ unsafe extern "system" fn settings_wnd_proc(
                 Redraw,
                 CapturePressed,
                 Drag,
-                Preview(ThemePreviewCallback, String, i32, i32),
+                Preview(ThemePreviewCallback, AppSettings),
             }
             let act = SETTINGS_STATE.with(|cell| {
                 let Ok(mut guard) = cell.try_borrow_mut() else {
@@ -1667,7 +1705,7 @@ unsafe extern "system" fn settings_wnd_proc(
 
                 // 优先处理展开中的下拉浮层
                 if let Some((kind, anchor)) = st.open_dropdown {
-                    let labels = dropdown_labels(kind);
+                    let labels = dropdown_labels(kind, &st.font_names);
                     let pop = dropdown_popup_rect(anchor, labels.len(), dd_item_h, st.win_h, m.title_bar_h);
                     let hit_opt = dropdown_hit_option(
                         pop,
@@ -1699,28 +1737,27 @@ unsafe extern "system" fn settings_wnd_proc(
                                 st.draft.theme_mode = THEME_OPTS[i].1.to_string();
                                 return DownAct::Preview(
                                     Rc::clone(&st.callbacks.on_preview_theme),
-                                    st.draft.theme_mode.clone(),
-                                    st.draft.window_opacity,
-                                    st.draft.content_font_size,
+                                    st.draft.clone(),
                                 );
                             }
                             DropdownKind::Opacity => {
                                 st.draft.window_opacity = OPACITY_OPTS[i].1;
                                 return DownAct::Preview(
                                     Rc::clone(&st.callbacks.on_preview_theme),
-                                    st.draft.theme_mode.clone(),
-                                    st.draft.window_opacity,
-                                    st.draft.content_font_size,
+                                    st.draft.clone(),
                                 );
                             }
                             DropdownKind::ContentFontSize => {
                                 st.draft.content_font_size = FONT_SIZE_OPTS[i].1;
-                                return DownAct::Preview(
-                                    Rc::clone(&st.callbacks.on_preview_theme),
-                                    st.draft.theme_mode.clone(),
-                                    st.draft.window_opacity,
-                                    st.draft.content_font_size,
-                                );
+                                return DownAct::Preview(Rc::clone(&st.callbacks.on_preview_theme), st.draft.clone());
+                            }
+                            DropdownKind::TodoFontSize => {
+                                st.draft.todo_font_size = if i == 0 { 0 } else { i as i32 + 11 };
+                                return DownAct::Preview(Rc::clone(&st.callbacks.on_preview_theme), st.draft.clone());
+                            }
+                            DropdownKind::TodoFontFamily => {
+                                st.draft.todo_font_family = if i == 0 { String::new() } else { st.font_names.get(i - 1).cloned().unwrap_or_default() };
+                                return DownAct::Preview(Rc::clone(&st.callbacks.on_preview_theme), st.draft.clone());
                             }
                         }
                     }
@@ -1793,8 +1830,8 @@ unsafe extern "system" fn settings_wnd_proc(
                     render_settings();
                 }
                 DownAct::Drag => begin_caption_drag_and_clamp(hwnd),
-                DownAct::Preview(cb, mode, opacity, font_sz) => {
-                    cb(&mode, opacity, font_sz);
+                DownAct::Preview(cb, draft) => {
+                    cb(&draft);
                 }
                 DownAct::None => {}
             }
@@ -1805,7 +1842,7 @@ unsafe extern "system" fn settings_wnd_proc(
                 None,
                 Redraw,
                 Close,
-                Preview(ThemePreviewCallback, String, i32, i32),
+                Preview(ThemePreviewCallback, AppSettings),
                 ResetBounds(Rc<dyn Fn()>),
                 ResetPhrases(AppPaths),
                 ClearClipboard(Rc<dyn Fn()>),
@@ -1841,9 +1878,7 @@ unsafe extern "system" fn settings_wnd_proc(
                         st.error_message = None;
                         PostAct::Preview(
                             Rc::clone(&st.callbacks.on_preview_theme),
-                            st.draft.theme_mode.clone(),
-                            st.draft.window_opacity,
-                            st.draft.content_font_size,
+                            st.draft.clone(),
                         )
                     }
                     PressedTarget::Save
@@ -1893,8 +1928,8 @@ unsafe extern "system" fn settings_wnd_proc(
                         {
                             let rc = hit.rect;
                             if let Some(kind) = id.dropdown_kind() {
-                                let count = dropdown_labels(kind).len();
-                                let sel_idx = current_dropdown_selected_index(&st.draft, kind);
+                                let count = dropdown_labels(kind, &st.font_names).len();
+                                let sel_idx = current_dropdown_selected_index(&st.draft, kind, &st.font_names);
                                 st.open_dropdown = Some((kind, rc));
                                 st.dropdown_scroll = dropdown_initial_scroll(sel_idx, count, dd_item_h);
                                 st.hovered_dropdown_opt = None;
@@ -1990,8 +2025,8 @@ unsafe extern "system" fn settings_wnd_proc(
                 PostAct::Close => unsafe {
                     let _ = DestroyWindow(hwnd);
                 },
-                PostAct::Preview(cb, mode, opacity, font_sz) => {
-                    cb(&mode, opacity, font_sz);
+                PostAct::Preview(cb, draft) => {
+                    cb(&draft);
                 }
                 PostAct::ResetBounds(cb) => {
                     unsafe {
@@ -2124,17 +2159,15 @@ unsafe extern "system" fn settings_wnd_proc(
                     if !st.saved {
                         return Some((
                             st.callbacks.on_preview_theme,
-                            st.original_settings.theme_mode,
-                            st.original_settings.window_opacity,
-                            st.original_settings.content_font_size,
+                            st.original_settings,
                         ));
                     }
                 }
                 None
             });
             // 未点击保存直接关闭时自动回滚实时预览的主题、不透明度与字体大小
-            if let Some((cb, orig_mode, orig_opacity, orig_font_sz)) = rollback {
-                cb(&orig_mode, orig_opacity, orig_font_sz);
+            if let Some((cb, original)) = rollback {
+                cb(&original);
             }
             LRESULT(0)
         }
@@ -2146,6 +2179,16 @@ unsafe extern "system" fn settings_wnd_proc(
 mod tests {
     use super::*;
     use crate::ui::gpu::content_typography_for;
+
+    #[test]
+    fn todo_font_dropdown_preserves_exact_sizes_and_families() {
+        let fonts = vec!["Segoe UI".to_owned()];
+        let settings = AppSettings { todo_font_size: 37, todo_font_family: fonts[0].clone(), ..AppSettings::default() };
+        let labels = dropdown_labels(DropdownKind::TodoFontSize, &fonts);
+        assert_eq!(labels.len(), 38);
+        assert_eq!(labels[current_dropdown_selected_index(&settings, DropdownKind::TodoFontSize, &fonts)], "37 DIP");
+        assert_eq!(current_dropdown_selected_index(&settings, DropdownKind::TodoFontFamily, &fonts), 1);
+    }
 
     #[test]
     fn dropdown_popup_caps_visible_rows_at_three_and_scrolls_accurately() {

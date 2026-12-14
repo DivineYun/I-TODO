@@ -180,7 +180,7 @@ fn main() -> ExitCode {
         );
         return ExitCode::FAILURE;
     };
-    gpu.set_content_font_size(settings.content_font_size);
+    gpu.set_typography(settings.content_font_size, settings.todo_font_size, &settings.todo_font_family);
     let taskbar_msg = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     TASKBAR_CREATED_MSG.store(taskbar_msg, Ordering::Relaxed);
     let dispatcher_hwnd = create_dispatcher_window();
@@ -374,14 +374,14 @@ fn save_settings_silent(new_s: AppSettings) {
 }
 
 /// 仅刷新全部窗口主题色板、窗口材质与全局内容字号（绝不触发后台图片清理或重置剪贴板轮询周期）。
-fn broadcast_theme_only(theme_mode: &str, opacity: i32, content_font_size: i32) {
-    let palette = ThemePalette::resolve(theme_mode, opacity);
+fn broadcast_theme_only(settings: &AppSettings) {
+    let palette = ThemePalette::resolve(&settings.theme_mode, settings.window_opacity);
     APP_RUNTIME.with(|cell| {
         if let Ok(mut guard) = cell.try_borrow_mut()
             && let Some(rt) = guard.as_mut()
         {
             rt.palette = palette;
-            rt.gpu.set_content_font_size(content_font_size);
+            rt.gpu.set_typography(settings.content_font_size, settings.todo_font_size, &settings.todo_font_family);
         }
     });
     update_todo_theme(palette);
@@ -403,7 +403,7 @@ fn apply_and_save_full_settings(new_s: AppSettings) {
             let merged = rt.settings.merge_preferences_from(&new_s);
             rt.settings = merged.clone();
             rt.palette = palette;
-            rt.gpu.set_content_font_size(merged.content_font_size);
+            rt.gpu.set_typography(merged.content_font_size, merged.todo_font_size, &merged.todo_font_family);
             let _ = rt.settings_store.save(&rt.settings);
             return Some(merged);
         }
@@ -527,17 +527,11 @@ fn refresh_system_theme_if_auto() {
     let sys_theme = APP_RUNTIME.with(|cell| {
         cell.try_borrow().ok().and_then(|g| {
             let rt = g.as_ref()?;
-            (rt.settings.theme_mode == "System").then(|| {
-                (
-                    rt.settings.theme_mode.clone(),
-                    rt.settings.window_opacity,
-                    rt.settings.content_font_size,
-                )
-            })
+            (rt.settings.theme_mode == "System").then(|| rt.settings.clone())
         })
     });
-    if let Some((mode, op, font_sz)) = sys_theme {
-        broadcast_theme_only(&mode, op, font_sz);
+    if let Some(settings) = sys_theme {
+        broadcast_theme_only(&settings);
     }
 }
 

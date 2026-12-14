@@ -450,7 +450,9 @@ pub fn apply_todo_settings(settings: AppSettings, palette: ThemePalette) {
                 LayerState::from_persisted(settings.todo_is_pinned, settings.todo_is_pass_through);
             let layer_changed = new_layer != st.layer;
             let layout_changed = settings.todo_expanded_display != st.settings.todo_expanded_display
-                || settings.content_font_size != st.settings.content_font_size;
+                || settings.content_font_size != st.settings.content_font_size
+                || settings.todo_font_size != st.settings.todo_font_size
+                || settings.todo_font_family != st.settings.todo_font_family;
             st.layer = new_layer;
             if !new_layer.is_pass_through() {
                 st.header_lifted = false;
@@ -702,7 +704,7 @@ fn ensure_row_heights(st: &mut TodoMainState) {
     if !st.row_heights_dirty && st.cached_row_heights.len() == st.items.len() {
         return;
     }
-    let m = st.gpu.content_metrics();
+    let m = st.gpu.todo_metrics();
     let text_w = (st.width_dip - H_PAD * 2.0 - m.todo_text_offset_x).max(40.0);
     let lh = m.todo_line_h;
     let fmt = st.gpu.fmt_todo_wrap();
@@ -1139,7 +1141,7 @@ fn draw_todo_row(
         draw_icon_btn_bg(ctx, bullet_rc, bullet_hovered, bullet_pressed, false, p);
     }
 
-    let m = gpu.content_metrics();
+    let m = gpu.todo_metrics();
     draw_todo_check_circle(
         ctx,
         gpu,

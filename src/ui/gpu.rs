@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use crate::domain::model::{
     DEFAULT_CONTENT_FONT_SIZE, FONT_SIZE_EXTRA_LARGE, FONT_SIZE_LARGE, FONT_SIZE_SMALL,
-    FONT_SIZE_STANDARD, normalize_content_font_size,
+    FONT_SIZE_STANDARD, normalize_content_font_size, normalize_todo_font_size, normalize_todo_font_family, DEFAULT_TODO_FONT_FAMILY,
 };
 
 use windows::Win32::Foundation::E_FAIL;
@@ -273,6 +273,10 @@ pub fn content_typography_for(size: i32) -> ContentTypography {
 /// 全软件统一的动态 DirectWrite 字号池（所有 9 个窗口全部从此池获取字体，零静态孤立字号）。
 struct TypographyPool {
     metrics: ContentTypography,
+    todo_metrics: ContentTypography,
+    todo_family: String,
+    requested_todo_size: i32,
+    requested_todo_family: String,
     title: IDWriteTextFormat,
     heading_lg: IDWriteTextFormat,
     heading_md: IDWriteTextFormat,
@@ -292,8 +296,76 @@ struct TypographyPool {
     index: IDWriteTextFormat,
 }
 
-unsafe fn build_typography_pool(dwrite: &IDWriteFactory, size: i32) -> Result<TypographyPool> {
+/// Only the todo body and editor grow; menus and settings keep the original scale.
+pub fn todo_typography_for(base: ContentTypography, custom: i32, custom_family: bool) -> ContentTypography {
+    let mut m = base;
+    let custom = normalize_todo_font_size(custom);
+    if custom != 0 || custom_family {
+        let size = if custom == 0 { base.todo_font } else { custom as f32 };
+        m.todo_font = size;
+        m.edit_font = size;
+        m.todo_line_h = (size * 1.65).ceil();
+        m.todo_baseline = (size * 1.22).ceil();
+        m.todo_row_pad_y = base.todo_row_pad_y.max((size * 0.7).ceil());
+        m.edit_win_w = base.edit_win_w.max((size * 16.0).min(520.0));
+    }
+    m
+}
+
+fn system_font_names(dwrite: &IDWriteFactory) -> Vec<String> {
+    let mut out = Vec::new();
+    unsafe {
+        let mut collection = None;
+        if dwrite.GetSystemFontCollection(&mut collection, true).is_ok()
+            && let Some(collection) = collection
+        {
+            for i in 0..collection.GetFontFamilyCount() {
+                let Ok(family) = collection.GetFontFamily(i) else { continue };
+                let Ok(names) = family.GetFamilyNames() else { continue };
+                if names.GetCount() == 0 { continue; }
+                let mut idx = 0;
+                let mut exists = windows::core::BOOL(0);
+                let _ = names.FindLocaleName(w!("zh-CN"), &mut idx, &mut exists);
+                if !exists.as_bool() {
+                    let _ = names.FindLocaleName(w!("en-us"), &mut idx, &mut exists);
+                    if !exists.as_bool() { idx = 0; }
+                }
+                let Ok(len) = names.GetStringLength(idx) else { continue };
+                if len == 0 || len > 31 { continue; }
+                let mut buf = vec![0u16; len as usize + 1];
+                if names.GetString(idx, &mut buf).is_ok() {
+                    let name = normalize_todo_font_family(&String::from_utf16_lossy(&buf[..len as usize]));
+                    if !name.is_empty() { out.push(name); }
+                }
+            }
+        }
+    }
+    out.sort_by_key(|name| name.to_lowercase());
+    out.dedup_by(|a,b| a.eq_ignore_ascii_case(b));
+    out
+}
+
+unsafe fn build_typography_pool(dwrite: &IDWriteFactory, size: i32, todo_size: i32, todo_family: &str) -> Result<TypographyPool> {
     let m = content_typography_for(size);
+    let requested_todo_size = normalize_todo_font_size(todo_size);
+    let requested_todo_family = normalize_todo_font_family(todo_family);
+    let mut todo_family = DEFAULT_TODO_FONT_FAMILY.to_owned();
+    if !requested_todo_family.is_empty() {
+        let wide: Vec<u16> = requested_todo_family.encode_utf16().chain(Some(0)).collect();
+        unsafe {
+            let mut collection = None;
+            if dwrite.GetSystemFontCollection(&mut collection, false).is_ok()
+                && let Some(collection) = collection {
+                let mut index = 0;
+                let mut exists = windows::core::BOOL(0);
+                if collection.FindFamilyName(PCWSTR(wide.as_ptr()), &mut index, &mut exists).is_ok() && exists.as_bool() {
+                    todo_family = requested_todo_family.clone();
+                }
+            }
+        }
+    }
+    let todo_metrics = todo_typography_for(m, requested_todo_size, todo_family != DEFAULT_TODO_FONT_FAMILY);
+    let todo_wide: Vec<u16> = todo_family.encode_utf16().chain(Some(0)).collect();
     let yahei = w!("Microsoft YaHei UI");
     let mono = w!("Consolas");
     unsafe {
@@ -345,12 +417,12 @@ unsafe fn build_typography_pool(dwrite: &IDWriteFactory, size: i32) -> Result<Ty
 
         let todo_wrap = make_fmt(
             dwrite,
-            yahei,
+            PCWSTR(todo_wide.as_ptr()),
             DWRITE_FONT_WEIGHT_NORMAL,
-            m.todo_font,
+            todo_metrics.todo_font,
             true,
             true,
-            Some((m.todo_line_h, m.todo_baseline)),
+            Some((todo_metrics.todo_line_h, todo_metrics.todo_baseline)),
         )?;
         todo_wrap.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
 
@@ -494,6 +566,10 @@ unsafe fn build_typography_pool(dwrite: &IDWriteFactory, size: i32) -> Result<Ty
 
         Ok(TypographyPool {
             metrics: m,
+            todo_metrics,
+            todo_family,
+            requested_todo_size,
+            requested_todo_family,
             title,
             heading_lg,
             heading_md,
@@ -561,15 +637,41 @@ impl SharedGpu {
 
     /// 更新全局字体大小（自动吸附至 `12`/`13`/`15`/`16` 4 档），实际变化且重建成功时返回 `true`。
     pub fn set_content_font_size(&self, size: i32) -> bool {
+        let (todo_size, family) = {
+            let f = self.fonts.borrow();
+            (f.requested_todo_size, f.requested_todo_family.clone())
+        };
+        self.set_typography(size, todo_size, &family)
+    }
+
+    pub fn set_typography(&self, size: i32, todo_size: i32, family: &str) -> bool {
         let target = normalize_content_font_size(size);
-        if self.fonts.borrow().metrics.preset_size == target {
-            return false;
+        let todo_size = normalize_todo_font_size(todo_size);
+        let family = normalize_todo_font_family(family);
+        {
+            let f = self.fonts.borrow();
+            if f.metrics.preset_size == target && f.requested_todo_size == todo_size
+                && f.requested_todo_family == family {
+                return false;
+            }
         }
-        let Ok(next) = (unsafe { build_typography_pool(&self.dwrite, target) }) else {
+        let Ok(next) = (unsafe { build_typography_pool(&self.dwrite, target, todo_size, &family) }) else {
             return false;
         };
         *self.fonts.borrow_mut() = next;
         true
+    }
+
+    pub fn todo_metrics(&self) -> ContentTypography {
+        self.fonts.borrow().todo_metrics
+    }
+
+    pub fn todo_font_family(&self) -> String {
+        self.fonts.borrow().todo_family.clone()
+    }
+
+    pub fn installed_font_names(&self) -> Vec<String> {
+        system_font_names(&self.dwrite)
     }
 
     pub fn fmt_title(&self) -> IDWriteTextFormat {
@@ -674,7 +776,7 @@ impl SharedGpu {
                 d2d_factory.CreateStrokeStyle(&stroke_props, None)?.into();
 
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let fonts = build_typography_pool(&dwrite, DEFAULT_CONTENT_FONT_SIZE)?;
+            let fonts = build_typography_pool(&dwrite, DEFAULT_CONTENT_FONT_SIZE, 0, "")?;
 
             Ok(Self {
                 force_warp,
@@ -828,6 +930,22 @@ mod tests {
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 
     #[test]
+    fn independent_todo_metrics_do_not_scale_settings() {
+        let base = content_typography_for(FONT_SIZE_STANDARD);
+        assert_eq!(super::todo_typography_for(base, 0, false), base);
+        for size in 12..=48 {
+            let m = super::todo_typography_for(base, size, true);
+            assert_eq!(m.todo_font, size as f32);
+            assert_eq!(m.edit_font, m.todo_font);
+            assert!(m.todo_line_h > m.todo_baseline && m.todo_baseline > m.todo_font);
+            assert_eq!(m.settings_w, base.settings_w);
+            assert_eq!(m.settings_h, base.settings_h);
+            assert_eq!(m.clip_font, base.clip_font);
+            assert_eq!(m.title_bar_h, base.title_bar_h);
+        }
+    }
+
+    #[test]
     fn shared_gpu_warp_fallback_initializes_and_measures_text() {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -897,5 +1015,11 @@ mod tests {
         // 越界小值自动吸附到“小 (12)”
         assert!(gpu.set_content_font_size(10));
         assert_eq!(gpu.content_font_size(), FONT_SIZE_SMALL);
+        assert!(gpu.set_typography(13, 32, "Segoe UI"));
+        assert_eq!(gpu.todo_metrics().todo_font, 32.0);
+        assert_eq!(gpu.content_metrics().todo_font, 13.0);
+        assert!(gpu.measure_text_height("多行中文 ABC", &gpu.fmt_todo_wrap(), 100.0, 500.0) > 32.0);
+        assert!(gpu.set_typography(13, 0, ""));
+        assert_eq!(gpu.todo_metrics(), gpu.content_metrics());
     }
 }

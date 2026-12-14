@@ -226,6 +226,22 @@ pub fn normalize_content_font_size(size: i32) -> i32 {
     }
 }
 
+/// 0 跟随原有全局字号；独立待办字号使用 12–48 DIP。
+pub fn normalize_todo_font_size(size: i32) -> i32 {
+    if size == 0 { 0 } else { size.clamp(12, 48) }
+}
+pub const DEFAULT_TODO_FONT_FAMILY: &str = "Microsoft YaHei UI";
+
+/// RichEdit 的 LOGFONT 字体名最多容纳 31 个 UTF-16 码元。
+pub fn normalize_todo_font_family(family: &str) -> String {
+    let s = family.trim();
+    if s.encode_utf16().count() > 31 || s.chars().any(char::is_control) {
+        String::new()
+    } else {
+        s.to_owned()
+    }
+}
+
 /// 统一配置文件模型（`Data/settings.jsonl`，兼容 C# `WinKit.Common.AppSettings` 20 个属性及 v3 扩展项）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
@@ -246,6 +262,8 @@ pub struct AppSettings {
     pub window_opacity: i32,
     #[serde(default = "default_content_font_size")]
     pub content_font_size: i32,
+    pub todo_font_size: i32,
+    pub todo_font_family: String,
     pub paste_max_items: i32,
     pub paste_enable_text_deduplication: bool,
     pub paste_move_to_top_on_use: bool,
@@ -283,6 +301,8 @@ impl AppSettings {
     pub fn merge_preferences_from(&self, incoming: &AppSettings) -> Self {
         let mut merged = incoming.clone();
         merged.content_font_size = normalize_content_font_size(merged.content_font_size);
+        merged.todo_font_size = normalize_todo_font_size(merged.todo_font_size);
+        merged.todo_font_family = normalize_todo_font_family(&merged.todo_font_family);
         merged.todo_window_left = self.todo_window_left;
         merged.todo_window_top = self.todo_window_top;
         merged.todo_window_width = self.todo_window_width;
@@ -308,6 +328,8 @@ impl Default for AppSettings {
             theme_mode: "System".to_string(),
             window_opacity: 100,
             content_font_size: DEFAULT_CONTENT_FONT_SIZE,
+            todo_font_size: 0,
+            todo_font_family: String::new(),
             paste_max_items: 300,
             paste_enable_text_deduplication: true,
             paste_move_to_top_on_use: true,
@@ -557,6 +579,23 @@ mod tests {
 
         let parsed: AppSettings = serde_json::from_str(&json).expect("反序列化 AppSettings 失败");
         assert_eq!(parsed, default);
+    }
+
+    #[test]
+    fn independent_todo_typography_roundtrips_and_accepts_legacy_settings() {
+        let legacy: AppSettings = serde_json::from_str(r#"{"ContentFontSize":16}"#).unwrap();
+        assert_eq!(legacy.todo_font_size, 0);
+        assert!(legacy.todo_font_family.is_empty());
+        let settings = AppSettings { todo_font_size: 32, todo_font_family: "Microsoft YaHei".into(), ..legacy };
+        let saved = serde_json::to_string(&settings).unwrap();
+        assert_eq!(serde_json::from_str::<AppSettings>(&saved).unwrap(), settings);
+        assert_eq!(normalize_todo_font_size(0), 0);
+        assert_eq!(normalize_todo_font_size(23), 23);
+        assert_eq!(normalize_todo_font_size(99), 48);
+        assert_eq!(normalize_todo_font_size(-2), 12);
+        assert_eq!(normalize_todo_font_family(" Segoe UI "), "Segoe UI");
+        assert!(normalize_todo_font_family("bad\0font").is_empty());
+        assert!(normalize_todo_font_family(&"x".repeat(32)).is_empty());
     }
 
     #[test]

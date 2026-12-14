@@ -180,7 +180,7 @@ pub fn open_todo_edit_dialog(
     ensure_class_registered();
 
     let is_new = initial_text.is_none();
-    let m = gpu.content_metrics();
+    let m = gpu.todo_metrics();
     let font_dip = m.edit_font;
     let header_h = header_total_h_dip(m);
     let init_w_dip = m.edit_win_w;
@@ -241,6 +241,7 @@ pub fn open_todo_edit_dialog(
         return;
     };
 
+    rich.set_font_family(&gpu.todo_font_family());
     if let Some(txt) = initial_text {
         let lim = limit_todo_virtual_length(txt);
         rich.set_text(&lim.safe_text, true);
@@ -341,10 +342,11 @@ pub fn update_todo_edit_theme(palette: ThemePalette) {
             && let Some(st) = guard.as_mut()
         {
             st.palette = palette;
-            let m = st.gpu.content_metrics();
+            let m = st.gpu.todo_metrics();
             let width_changed = (m.edit_win_w - st.width_dip).abs() >= 0.5;
             st.width_dip = m.edit_win_w;
             st.rich.set_font_dip(m.edit_font);
+            st.rich.set_font_family(&st.gpu.todo_font_family());
             let scale = st.dpi as f32 / 96.0;
             let min_inner = min_input_inner_dip(m.edit_font);
             st.input_frame_dip = compute_input_frame_dip(
@@ -421,7 +423,7 @@ fn compute_inner_rect_px(frame_dip: RectF, scale: f32) -> RECT {
 }
 
 fn measure_desired_dialog_height_dip(state: &EditDialogState) -> (f32, bool) {
-    let m = state.gpu.content_metrics();
+    let m = state.gpu.todo_metrics();
     let font_dip = m.edit_font;
     let header_h = header_total_h_dip(m);
     let min_inner = min_input_inner_dip(font_dip);
@@ -455,7 +457,7 @@ fn sync_adaptive_height_outside_borrow() {
             return None;
         }
         st.height_dip = desired_h;
-        let m = st.gpu.content_metrics();
+        let m = st.gpu.todo_metrics();
         let min_inner = min_input_inner_dip(m.edit_font);
         st.input_frame_dip = compute_input_frame_dip(
             st.width_dip,
@@ -564,7 +566,7 @@ fn render_edit() {
         let _ = surf.render(gpu, |ctx| {
             draw_window_shell(ctx, w_dip, h_dip, p, false);
 
-            let m = gpu.content_metrics();
+            let m = gpu.todo_metrics();
             let fmt_title = gpu.fmt_title();
             draw_text(
                 ctx,
@@ -1049,7 +1051,7 @@ unsafe extern "system" fn edit_wnd_proc(
                     .set_bounds_and_theme(approx_inner_px, new_dpi, st.palette.is_dark);
                 let (desired_h, fits_without_scroll) = measure_desired_dialog_height_dip(st);
                 st.height_dip = desired_h;
-                let m = st.gpu.content_metrics();
+                let m = st.gpu.todo_metrics();
                 let min_inner = min_input_inner_dip(m.edit_font);
                 st.input_frame_dip = compute_input_frame_dip(
                     st.width_dip,
